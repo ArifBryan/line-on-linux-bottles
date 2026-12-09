@@ -1,22 +1,45 @@
 # Running LINE (Windows desktop app) in Bottles on Linux
 
-Unofficial notes from one working setup. LINE does not support Linux or Wine, and a LINE update can break this at any time. Use it at your own risk.
+Unofficial, reproducible notes from one working setup. LINE does not support Linux or Wine, and a LINE update can break this at any time. Use it at your own risk.
 
-**Tested once on:** Ubuntu 26.04, GNOME on Wayland, Bottles 67.11 (Flatpak), runner `soda-11.0-10`, NVIDIA GPU, LINE desktop 26.x installed in December 2026.
+This repo contains:
 
-## Why it needs extra work
+| File | Purpose |
+|---|---|
+| `README.md` | The guide: steps, a check after each step, and a table of symptoms and fixes |
+| `sign-line-dlls.sh` | Signs the DLLs in one bottle so LINE's signature check passes (the key step) |
+| `verify.sh` | Read-only checks of a bottle. Prints PASS / FAIL / WARN / SKIP lines |
+| `AGENTS.md` | Rules for an AI agent following the guide |
 
-Recent LINE builds check that Windows system DLLs carry a digital signature, and they check the signer name. Wine's DLLs are unsigned, so the installer fails with `NO_SIGNATURE`. A signature with an unrecognised name gives `UNTRUSTED_SIGNER`.
+## Summary
 
-The workaround is to sign the DLLs in one bottle with a self-made certificate named like Microsoft's. Read the risks below first.
+LINE 26.x checks that the Windows system DLLs are digitally signed, and by whom. Wine's DLLs are unsigned, so the installer stops with a "Security verification failed" box. The fix is to sign every DLL in one dedicated bottle with a self-made certificate named like Microsoft's, then install LINE. Three smaller problems follow on a typical Ubuntu setup: a mismatched NVIDIA Flatpak add-on, a serif font, and no access to your files.
 
-### Risks
+## Tested environment
 
-- The certificate is **not** issued or trusted by Microsoft. It only fools LINE's check, and only inside that one bottle. Inside it, LINE's check no longer tells you whether the DLLs are genuine.
+| Item | Value |
+|---|---|
+| OS and desktop | Ubuntu 26.04, GNOME on Wayland |
+| Bottles | 67.11, Flatpak (`com.usebottles.bottles`) |
+| Runner | `soda-11.0-10` |
+| Bottle | name `LINE`, type Application, Windows 10, 64-bit |
+| Dependencies | `cjkfonts`, `vcredist2022`, `d3dcompiler_47` |
+| GPU | NVIDIA, host driver 595.112.07 |
+| LINE | desktop 26.x, installed December 2026 |
+
+**Worked:** install, login, chat window, LINE's own notification banner, saving files, a cleanly readable font after step 6.
+**Not tested:** voice and video calls, screenshots, camera and microphone, other runners, X11, AMD or Intel GPUs.
+
+## Risks, read before step 3
+
+- The signing certificate is **self-made** and only claims to be Microsoft. It is not issued or trusted by Microsoft. It fools LINE's check, and only inside this one bottle; there, LINE's check no longer says whether the DLLs are genuine.
 - LINE may block this in an update or object to it under its terms.
-- The approach comes from the community project [joei007/Install_LINE_on_WINE](https://github.com/joei007/Install_LINE_on_WINE). I did not run its script, because it also installs a prebuilt DLL I could not verify. `sign-line-dlls.sh` here is a smaller script that does the signing only.
+- This approach comes from [joei007/Install_LINE_on_WINE](https://github.com/joei007/Install_LINE_on_WINE). Its script was **not** used here, because it also installs a prebuilt DLL that could not be verified. `sign-line-dlls.sh` only signs.
+- Do not use this bottle for anything else, and do not reuse the approach in bottles that run other software.
 
 ## Steps
+
+Each step ends with a check. Run the whole set at any time with `bash verify.sh LINE`.
 
 ### 1. Install the tools
 
@@ -25,49 +48,68 @@ flatpak install flathub com.usebottles.bottles
 sudo apt install openssl osslsigncode
 ```
 
+Check: `command -v openssl osslsigncode` prints two paths.
+
 ### 2. Create the bottle
 
-In Bottles, create a bottle named `LINE` (type: Application) with the `soda-11.0-10` runner. In the bottle's settings:
+In Bottles, click **+**, name it `LINE`, choose **Application**, and select the `soda-11.0-10` runner (download it under Preferences → Runners if it isn't listed). Then open the bottle's **Settings**:
 
-- Set the Windows version to Windows 10.
-- Under Dependencies, install `cjkfonts`, `vcredist2022` and `d3dcompiler_47`.
+- Compatibility: set the Windows version to **Windows 10**.
+- Dependencies: install `cjkfonts`, `vcredist2022` and `d3dcompiler_47`. Dependencies can take a few minutes.
+
+Check: `bash verify.sh LINE` shows PASS for the runner, Windows version and the three dependencies.
 
 ### 3. Sign the DLLs (before installing LINE)
 
-Stop everything running in the bottle, then:
+Make sure nothing is running in the bottle (`pgrep -x wineserver` prints nothing), then:
 
 ```bash
 bash sign-line-dlls.sh LINE
 ```
 
-The script backs up `system32` and `syswow64` inside the bottle, signs every DLL it can, and writes `.fonts_stamp` so Bottles doesn't run a forced `wineboot -u`, which would restore unsigned DLLs. About 35 old 16-bit DLLs are skipped because they can't be signed; this did not matter.
+What it does:
+1. Creates a throwaway certificate (subject `O=Microsoft Corporation, CN=Microsoft Windows`) and deletes the key when it ends.
+2. Copies `system32` and `syswow64` to `dll-backup-<timestamp>` inside the bottle.
+3. Signs every `.dll` in both folders with `osslsigncode` and replaces the original with the signed file. Any symlink into the runner becomes a real file, so the runner is untouched.
+4. Writes `9999999999` to `<bottle>/.fonts_stamp` so Bottles does not trigger a forced `wineboot -u`, which would restore unsigned DLLs.
 
-Run it again after you change the runner or recreate the bottle.
+Expected: a line like `Signed 1271, skipped 35`. The skipped files are old 16-bit DLLs that cannot be signed; this did not matter. The exact numbers depend on the runner.
+
+Check: `bash verify.sh LINE` shows PASS for `gdiplus.dll` in both folders. A plain `osslsigncode verify` will say "Failed" because the certificate is self-made; that is expected.
+
+Run this step again after you change the runner or recreate the bottle.
 
 ### 4. Install LINE
 
-Download the installer from LINE's official site and use **Run Executable** in the bottle. After install the window may vanish for a few minutes while LINE updates itself. If nothing is running afterwards, start `LineLauncher.exe` from `drive_c/users/<you>/AppData/Local/LINE/bin/`.
+Download the installer from LINE's official site and run it with **Run Executable** in the bottle. The button label may render blank at first; it is the Install button. After installing, the window can vanish for a few minutes while LINE updates itself.
 
-### 5. If LINE starts and immediately exits: graphics
-
-If the log shows Vulkan or OpenGL errors such as `Failed to enumerate physical devices`, your Flatpak NVIDIA add-on probably doesn't match the host driver. Compare:
+If nothing is running afterwards, start `LineLauncher.exe` from `drive_c/users/<you>/AppData/Local/LINE/bin/`:
 
 ```bash
-cat /proc/driver/nvidia/version
-flatpak list --runtime | grep -i nvidia
+B=~/.var/app/com.usebottles.bottles/data/bottles/bottles/LINE
+flatpak run --command=bottles-cli com.usebottles.bottles run -b LINE \
+  -e "$B/drive_c/users/$USER/AppData/Local/LINE/bin/LineLauncher.exe"
 ```
 
-and fix with:
+Check: a `LINE.exe` process exists (`pgrep -af LINE.exe`) and a login window appears.
+
+### 5. If LINE starts and immediately exits: GPU add-on (NVIDIA)
+
+Typical log lines: `Failed to enumerate physical devices`, `couldn't initialize OpenGL`, `DxvkInstance::createInstance: Failed to create Vulkan instance`. The Flatpak NVIDIA add-on does not match the host driver, for example after a driver update.
 
 ```bash
-flatpak update
+cat /proc/driver/nvidia/version        # host driver version
+flatpak list --runtime | grep -i nvidia # add-ons Flatpak has
+flatpak update                          # installs the matching add-ons
 ```
 
-Then fully quit and reopen Bottles. If you ever see `NO_SIGNATURE` again after updating, re-run step 3.
+Then fully quit Bottles and start LINE again. If `NO_SIGNATURE` returns afterwards, repeat step 3.
+
+Check: `bash verify.sh LINE` shows PASS for both `GL` and `GL32` NVIDIA add-ons.
 
 ### 6. If the text looks like a serif font
 
-In my bottle, Wine's font replacement mapped `Segoe UI` to `Times New Roman`. Point it to Arial, then fully quit and restart LINE:
+In the tested bottle, Wine's font replacement mapped `Segoe UI` to `Times New Roman`. Point it to Arial:
 
 ```bash
 for f in "Segoe UI" "Segoe UI Semibold" "Verdana"; do
@@ -76,49 +118,62 @@ for f in "Segoe UI" "Segoe UI Semibold" "Verdana"; do
 done
 ```
 
-Check afterwards that the values were kept in `user.reg`; the first attempt did not stick for me while LINE was running.
+Then fully quit LINE (including the tray icon) and restart it. Changes made while LINE is running may not be saved, so re-run `bash verify.sh LINE` and repeat if the Segoe UI check fails.
 
 ### 7. Access to your Linux files (optional)
 
-LINE runs in Bottles' Flatpak sandbox and only sees folders you allow. A narrow choice:
+LINE runs inside Bottles' Flatpak sandbox, so its file dialog only sees folders you allow. Narrow option:
 
 ```bash
 flatpak override --user --filesystem=xdg-download --filesystem=xdg-documents --filesystem=xdg-pictures com.usebottles.bottles
 ```
 
-Allowing the whole home folder is possible with `--filesystem=home`, but then everything running in any of your bottles can read and change all your files, including SSH keys and browser data. Undo it with `--nofilesystem=home`.
+You can allow the whole home folder with `--filesystem=home`, but then everything running in any of your bottles can read and change all your files, including SSH keys and browser data. Undo with `flatpak override --user --nofilesystem=home com.usebottles.bottles`. Quit Bottles completely after changing it. In LINE's file dialog, go to drive `Z:`, then `home`.
 
-To make LINE's Downloads, Documents and so on open your real folders, replace the bottle's folders with links in `drive_c/users/<you>/`. Move the old folder aside first rather than deleting it:
+To make LINE's Downloads, Documents, Pictures and so on open your real folders, link them inside the bottle. Move the old folder aside first:
 
 ```bash
-cd ~/.var/app/com.usebottles.bottles/data/bottles/bottles/LINE/drive_c/users/<you>
+cd ~/.var/app/com.usebottles.bottles/data/bottles/bottles/LINE/drive_c/users/$USER
 mv Downloads Downloads.bottle-original
 ln -s ~/Downloads Downloads
 ```
 
-Deleting a file through a link deletes it on Linux too. I did not test how Bottles snapshots or backups treat these links.
+Deleting a file through a link deletes it on Linux too. How Bottles snapshots and backups treat these links was not tested.
 
 ### 8. Notifications
 
-- LINE's own notification banner worked on GNOME.
-- The "LINE is ready" notice is GNOME Shell reacting to a window asking for attention. Turning off LINE's entry under **Settings → Notifications** removed it for me.
-- The Windows-notification option inside LINE may not work under Wine.
+- LINE's own notification banner worked.
+- The "LINE is ready" notice is GNOME Shell reacting to a window asking for attention. Turning off LINE's entry in **Settings → Notifications** removed it.
+- LINE's "Windows notifications" option is not expected to work under Wine and was not relied on.
 
 ### 9. Extra `:Zone.Identifier` files
 
-Files saved from LINE can arrive with a second file named `<name>:Zone.Identifier`. It is Windows' "downloaded from the internet" tag and is safe to delete. Setting `SaveZoneInformation=1` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Attachments` did not stop LINE creating it. To remove them from Downloads (permanently):
+Files saved from LINE arrive with a second file called `<name>:Zone.Identifier`, which is Windows' "downloaded from the internet" tag. It is safe to delete. Setting `SaveZoneInformation=1` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Attachments` did not stop LINE creating it. To remove them permanently from Downloads:
 
 ```bash
 find ~/Downloads -type f -name '*:Zone.Identifier' -print -delete
 ```
 
-## Known limits
+## Symptoms and fixes
 
-- Whatever else is unverified is not listed here as working. I tested install, login and notifications; I did not test calls, screenshots or the camera.
-- A snapshot in Bottles is a restore point stored with the bottle, not a backup. Use **Backup → Full backup** and keep the file on another drive. It contains your LINE login data.
-- LINE's Chrome extension or your phone is the simpler option if this breaks.
+| Symptom | Cause | Fix |
+|---|---|---|
+| "Security verification failed … Reason : NO_SIGNATURE" | DLLs in the bottle are unsigned | Step 3 |
+| "… Reason : UNTRUSTED_SIGNER" | DLLs are signed under a name LINE does not accept | Use the script here (Microsoft-style subject), then retry |
+| Same error returns later | Runner changed, bottle recreated, or a forced `wineboot -u` restored the DLLs | Close everything in the bottle, repeat step 3 |
+| LINE.exe starts then exits, log mentions Vulkan or OpenGL | Flatpak NVIDIA add-on does not match the host driver | Step 5 |
+| Serif or odd font | `Segoe UI` mapped to Times New Roman | Step 6 |
+| Install button has no label | Missing font in the installer window | Click it anyway; it is the green Install button |
+| Window disappears right after install | LINE is updating itself | Wait a few minutes, then start `LineLauncher.exe` (step 4) |
+| File dialog cannot see Linux folders | Flatpak sandbox | Step 7 |
+| Extra `*:Zone.Identifier` files | Windows download tag, written as a separate file | Step 9 |
+| "LINE is ready" notification | GNOME window-attention notice | Step 8 |
+
+## Backups
+
+A snapshot in Bottles is a restore point stored with the bottle, not a backup. Use **Backup → Full backup** and keep the file on another drive. It contains your LINE login data, so keep it private. A bottle backup does not replace LINE's own chat backup on your phone.
 
 ## Sources
 
-- [Ivon's Bottles guide](https://ivonblog.com/posts/linux-bottles-install-line/) (March 2026)
-- [joei007/Install_LINE_on_WINE](https://github.com/joei007/Install_LINE_on_WINE)
+- [Ivon's Bottles guide](https://ivonblog.com/posts/linux-bottles-install-line/), March 2026: bottle setup and known issues
+- [joei007/Install_LINE_on_WINE](https://github.com/joei007/Install_LINE_on_WINE): the signature check and the self-signing idea
