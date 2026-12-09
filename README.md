@@ -28,6 +28,7 @@ LINE 26.x checks that the Windows system DLLs are digitally signed, and by whom.
 | LINE | desktop 26.x, installed December 2026 |
 
 **Worked:** install, login, chat window, LINE's own notification banner, saving files, a cleanly readable font after step 6.
+**Also worked** on a second machine with the same Bottles version (67.11) and runner (`soda-11.0-10`).
 **Not tested:** voice and video calls, screenshots, camera and microphone, other runners, X11, AMD or Intel GPUs.
 
 ## Risks, read before step 3
@@ -81,7 +82,7 @@ Run this step again after you change the runner or recreate the bottle.
 
 ### 4. Install LINE
 
-Download the installer from LINE's official site and run it with **Run Executable** in the bottle. The button label may render blank at first; it is the Install button. After installing, the window can vanish for a few minutes while LINE updates itself.
+Download the installer from LINE's official site and run it with **Run Executable** in the bottle. Bottles' Flatpak sandbox cannot see `~/Downloads` until you do the folder access in step 7. Either do that first, or copy `LineInst.exe` into the bottle's `drive_c` folder and run it from `C:\`. The button label may render blank at first; it is the Install button. After installing, the window can vanish for a few minutes while LINE updates itself.
 
 If nothing is running afterwards, start `LineLauncher.exe` from `drive_c/users/<you>/AppData/Local/LINE/bin/`:
 
@@ -130,13 +131,27 @@ flatpak override --user --filesystem=xdg-download --filesystem=xdg-documents --f
 
 You can allow the whole home folder with `--filesystem=home`, but then everything running in any of your bottles can read and change all your files, including SSH keys and browser data. Undo with `flatpak override --user --nofilesystem=home com.usebottles.bottles`. Quit Bottles completely after changing it. In LINE's file dialog, go to drive `Z:`, then `home`.
 
-To make LINE's Downloads, Documents, Pictures and so on open your real folders, link them inside the bottle. Move the old folder aside first:
+To make LINE's Downloads, Documents, Pictures and so on open your real folders, link them inside the bottle. **Only do this for a folder Flatpak can see.** If a link points at a folder that is not shared with the sandbox, LINE crashes (a null-pointer fault in Wine's `COMDLG32.dll`) the moment you click the attach button. In one test, linking all six folders with only Downloads, Documents and Pictures shared crashed LINE; sharing all six first fixed it:
+
+```bash
+flatpak override --user \
+  --filesystem=xdg-download --filesystem=xdg-documents --filesystem=xdg-pictures \
+  --filesystem=xdg-desktop --filesystem=xdg-music --filesystem=xdg-videos \
+  com.usebottles.bottles
+```
+
+Quit LINE and stop the bottle, then link each folder, moving the old one aside first:
 
 ```bash
 cd ~/.var/app/com.usebottles.bottles/data/bottles/bottles/LINE/drive_c/users/$USER
-mv Downloads Downloads.bottle-original
-ln -s ~/Downloads Downloads
+for d in Desktop Documents Downloads Music Pictures Videos; do
+  [ -L "$d" ] && continue
+  if [ -z "$(ls -A "$d")" ]; then rmdir "$d"; else mv "$d" "$d.bottle-original"; fi
+  ln -s ~/"$d" "$d"
+done
 ```
+
+(`$USER` is a link to `steamuser` in a Bottles bottle; that is fine.) If you only want to share some folders, link only those and leave the others alone. Check: click LINE's attach button and pick a file.
 
 Deleting a file through a link deletes it on Linux too. How Bottles snapshots and backups treat these links was not tested.
 
@@ -160,12 +175,15 @@ find ~/Downloads -type f -name '*:Zone.Identifier' -print -delete
 |---|---|---|
 | "Security verification failed … Reason : NO_SIGNATURE" | DLLs in the bottle are unsigned | Step 3 |
 | "… Reason : UNTRUSTED_SIGNER" | DLLs are signed under a name LINE does not accept | Use the script here (Microsoft-style subject), then retry |
+| `NO_SIGNATURE` persists after installing native `gdiplus` (winetricks) | The check wants an embedded signature that Microsoft's `gdiplus.dll` does not carry (Windows signs system files with catalogs) | Does not help; use step 3 |
+| `NO_SIGNATURE` becomes `INVALID_SIGNATURE` after stubbing `wintrust.dll` | LINE reads the signature itself with `CryptQueryObject`, not `WinVerifyTrust` | A `wintrust` stub does not help; use step 3 |
 | Same error returns later | Runner changed, bottle recreated, or a forced `wineboot -u` restored the DLLs | Close everything in the bottle, repeat step 3 |
 | LINE.exe starts then exits, log mentions Vulkan or OpenGL | Flatpak NVIDIA add-on does not match the host driver | Step 5 |
 | Serif or odd font | `Segoe UI` mapped to Times New Roman | Step 6 |
 | Install button has no label | Missing font in the installer window | Click it anyway; it is the green Install button |
 | Window disappears right after install | LINE is updating itself | Wait a few minutes, then start `LineLauncher.exe` (step 4) |
 | File dialog cannot see Linux folders | Flatpak sandbox | Step 7 |
+| LINE crashes when you click the attach button, after linking folders | A bottle folder is linked to a Linux folder that Flatpak does not share | Step 7: share all linked folders, or remove the link and restore the `.bottle-original` folder |
 | Extra `*:Zone.Identifier` files | Windows download tag, written as a separate file | Step 9 |
 | "LINE is ready" notification | GNOME window-attention notice | Step 8 |
 
