@@ -36,7 +36,7 @@ has_dep() { grep -qx -- "- $1" "$bottle/bottle.yml" 2>/dev/null; }
 line_exe() { find "$bottle"/drive_c/users/*/AppData/Local/LINE/bin -maxdepth 2 -name "$1" 2>/dev/null | head -1 || true; }
 
 # ---------------------------------------------------------------- 1. tools
-say "1/9 Checking tools"
+say "1/10 Checking tools"
 command -v flatpak >/dev/null || die "Flatpak is not installed."
 flatpak info "$app" >/dev/null 2>&1 || die "Bottles is not installed. Run: flatpak install flathub $app"
 missing=()
@@ -50,7 +50,7 @@ fi
 echo "OK"
 
 # ---------------------------------------------------------------- 2. GPU add-on
-say "2/9 GPU add-on"
+say "2/10 GPU add-on"
 if [ -r /proc/driver/nvidia/version ]; then
     ver="$(grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' /proc/driver/nvidia/version | head -1)"
     have="$(flatpak list --runtime --columns=application 2>/dev/null || true)"
@@ -65,7 +65,7 @@ else
 fi
 
 # ---------------------------------------------------------------- 3. bottle
-say "3/9 Bottle '$name'"
+say "3/10 Bottle '$name'"
 if [ -d "$bottle/drive_c/windows/system32" ]; then
     echo "Already exists, keeping it."
 else
@@ -75,7 +75,7 @@ fi
 bcli edit -b "$name" --win win10 >/dev/null 2>&1 || echo "Could not set Windows 10; set it in the bottle's settings."
 
 # ---------------------------------------------------------------- 4. dependencies
-say "4/9 Dependencies (cjkfonts, vcredist2022, d3dcompiler_47)"
+say "4/10 Dependencies (cjkfonts, vcredist2022, d3dcompiler_47)"
 deps=(cjkfonts vcredist2022 d3dcompiler_47)
 need=(); for d in "${deps[@]}"; do has_dep "$d" || need+=("$d"); done
 if [ "${#need[@]}" -eq 0 ]; then
@@ -94,7 +94,7 @@ EOF
 fi
 
 # ---------------------------------------------------------------- 5. signing
-say "5/9 Signing the DLLs"
+say "5/10 Signing the DLLs"
 sig="$(osslsigncode verify -in "$bottle/drive_c/windows/syswow64/gdiplus.dll" 2>&1 || true)"   # exits non-zero: the cert is self-made
 if grep -q 'Subject: CN=Microsoft Windows' <<<"$sig"; then
     echo "Already signed."
@@ -112,7 +112,7 @@ EOF
 fi
 
 # ---------------------------------------------------------------- 6. LINE
-say "6/9 Installing LINE"
+say "6/10 Installing LINE"
 if [ -n "$(line_exe LINE.exe)" ]; then
     echo "LINE is already installed."
 else
@@ -129,7 +129,7 @@ else
 fi
 
 # ---------------------------------------------------------------- 7. fonts + sound
-say "7/9 Fonts and notification sound"
+say "7/10 Fonts and notification sound"
 stop_bottle
 for f in "Segoe UI" "Segoe UI Semibold" "Verdana"; do
     bcli reg add -b "$name" -k 'HKEY_CURRENT_USER\Software\Wine\Fonts\Replacements' -v "$f" -d Arial -t REG_SZ >/dev/null 2>&1 ||
@@ -144,7 +144,7 @@ else
 fi
 
 # ---------------------------------------------------------------- 8. folders
-say "8/9 Your Linux folders (optional)"
+say "8/10 Your Linux folders (optional)"
 echo "Shares Desktop, Documents, Downloads, Music, Pictures and Videos with Bottles (NOT your"
 echo "whole home) and links the bottle's folders to them. Deleting a file there deletes it on Linux."
 if ask "Share and link those six folders?"; then
@@ -167,8 +167,33 @@ if ask "Share and link those six folders?"; then
     echo "Done."
 fi
 
-# ---------------------------------------------------------------- 9. verify + start
-say "9/9 Checking the result"
+# ---------------------------------------------------------------- 9. overlay fix
+say "9/10 Shadow overlay fix (optional)"
+echo "LINE's window shadow stays on top of other apps and catches clicks. This builds a tiny"
+echo "helper from line-shadow-fix.c that runs inside the bottle and hides it."
+if ask "Install the overlay fix?"; then
+    cc=x86_64-w64-mingw32-gcc
+    if ! command -v "$cc" >/dev/null && ask "The compiler is missing. Install gcc-mingw-w64-x86-64 with sudo apt?"; then
+        sudo apt install -y gcc-mingw-w64-x86-64
+    fi
+    if command -v "$cc" >/dev/null; then
+        mkdir -p "$bottle/drive_c/line-shadow-fix"
+        stop_bottle
+        "$cc" -O2 -s -municode -mwindows "$here/line-shadow-fix.c" -o "$bottle/drive_c/line-shadow-fix/line-shadow-fix.exe"
+        # RunServices, not Run: Wine skips the Run key on a normal bottle launch.
+        if bcli reg add -b "$name" -k 'HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\RunServices' \
+                -v LineShadowFix -d 'C:\line-shadow-fix\line-shadow-fix.exe' -t REG_SZ >/dev/null 2>&1; then
+            echo "Installed. It starts with the bottle."
+        else
+            echo "Could not register the helper; see README, step 11."
+        fi
+    else
+        echo "Skipped: no compiler."
+    fi
+fi
+
+# ---------------------------------------------------------------- 10. verify + start
+say "10/10 Checking the result"
 bash "$here/verify.sh" "$name" || echo "Some checks failed; see the symptom table in README.md."
 
 launcher="$(line_exe LineLauncher.exe)"

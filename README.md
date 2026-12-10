@@ -8,6 +8,7 @@ This repo contains:
 |---|---|
 | `README.md` | The guide: steps, a check after each step, and a table of symptoms and fixes |
 | `install-line.sh` | Quick start: runs the whole setup below in order |
+| `line-shadow-fix.c` | Small helper that removes LINE's stuck shadow overlay (step 11) |
 | `sign-line-dlls.sh` | Signs the DLLs in one bottle so LINE's signature check passes (the key step) |
 | `verify.sh` | Read-only checks of a bottle. Prints PASS / FAIL / WARN / SKIP lines |
 | `AGENTS.md` | Rules for an AI agent following the guide |
@@ -19,7 +20,7 @@ git clone https://github.com/ArifBryan/line-on-linux-bottles && cd line-on-linux
 bash install-line.sh
 ```
 
-Download LINE's Windows installer into `~/Downloads` first, and install the `soda-11.0-10` runner in Bottles. The script asks before anything risky (apt install, `flatpak update`, signing, folder access), pauses for the three dependencies (install them in the Bottles app) and for the LINE installer, then applies the font and sound fixes and runs `verify.sh`. It is safe to re-run, but it closes LINE while changing settings. Read the **Risks** section first. The steps below explain each part.
+Download LINE's Windows installer into `~/Downloads` first, and install the `soda-11.0-10` runner in Bottles. The script asks before anything risky (apt install, `flatpak update`, signing, folder access), pauses for the three dependencies (install them in the Bottles app) and for the LINE installer, then applies the font, sound and shadow-overlay fixes and runs `verify.sh`. It is safe to re-run, but it closes LINE while changing settings. Read the **Risks** section first. The steps below explain each part.
 
 ## Summary
 
@@ -189,10 +190,27 @@ flatpak run --command=bottles-cli com.usebottles.bottles edit -b LINE --params p
 
 Then restart LINE. Check: `bash verify.sh LINE` shows PASS for PulseAudio latency.
 
+### 11. A faint, clickable overlay on top of other windows
+
+LINE draws its drop shadow as eight thin separate windows. Under Wine on Linux they stay above every other app, so you see a faint outline over the window in front, and clicking it focuses LINE. Changing the runner, turning off window decorations and disabling GNOME extensions did not help.
+
+`line-shadow-fix.c` is a small Windows program that runs inside the bottle and hides those windows. It is event-driven (almost no CPU) and exits about a minute after LINE quits.
+
+```bash
+sudo apt install gcc-mingw-w64-x86-64
+B=~/.var/app/com.usebottles.bottles/data/bottles/bottles/LINE
+mkdir -p "$B/drive_c/line-shadow-fix"
+x86_64-w64-mingw32-gcc -O2 -s -municode -mwindows line-shadow-fix.c -o "$B/drive_c/line-shadow-fix/line-shadow-fix.exe"
+flatpak run --command=bottles-cli com.usebottles.bottles reg add -b LINE \
+  -k 'HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\RunServices' \
+  -v LineShadowFix -d 'C:\line-shadow-fix\line-shadow-fix.exe' -t REG_SZ
+```
+
+Stop the bottle and start LINE again. To remove it, delete that registry value and the `line-shadow-fix` folder.
+
 ### Known quirks (no fix found)
 
 - When a new message arrives, LINE's window reopens in the background, even if it was closed to the tray. It does not take focus. Seen on two machines. Setting Wine's `UseTakeFocus=N` did not help.
-- A faint shadow can be drawn over a window that is in front of LINE. Turning off window decorations did not help. Wine's Wayland driver (`Graphics=wayland,x11`) broke the tray icon, so don't use it for this.
 
 ## Symptoms and fixes
 
@@ -211,6 +229,7 @@ Then restart LINE. Check: `bash verify.sh LINE` shows PASS for PulseAudio latenc
 | LINE crashes when you click the attach button, after linking folders | A bottle folder is linked to a Linux folder that Flatpak does not share | Step 7: share all linked folders, or remove the link and restore the `.bottle-original` folder |
 | Extra `*:Zone.Identifier` files | Windows download tag, written as a separate file | Step 9 |
 | "LINE is ready" notification | GNOME window-attention notice | Step 8 |
+| Faint clickable overlay on top of other windows | LINE's shadow windows stay on top under Wine | Step 11 |
 | Continuous high-pitched tone on the first notification | Wine audio buffer too small (likely) | Step 10 |
 | LINE window reopens in the background on a new message | Unknown; LINE under Wine | No fix found |
 

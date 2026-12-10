@@ -74,7 +74,14 @@ else
     warn "PulseAudio latency is off (see README, step 10)"
 fi
 
-# 9. LINE installed
+# 9. Shadow overlay fix (optional)
+if [ -f "$bottle/drive_c/line-shadow-fix/line-shadow-fix.exe" ] && grep -q '^"LineShadowFix"=' "$bottle/system.reg" 2>/dev/null; then
+    pass "shadow overlay fix is installed"
+else
+    warn "shadow overlay fix is not installed (see README, step 11)"
+fi
+
+# 10. LINE installed
 found="$(find "$bottle"/drive_c/users/*/AppData/Local/LINE/bin/current -maxdepth 1 -name LINE.exe 2>/dev/null)"
 if [ -n "$found" ]; then
     pass "LINE.exe is installed"
