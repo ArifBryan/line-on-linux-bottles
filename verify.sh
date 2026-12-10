@@ -67,7 +67,14 @@ else
     pass "Segoe UI is not replaced by a serif font"
 fi
 
-# 8. LINE installed
+# 8. PulseAudio latency (avoids a high-pitched tone on the first notification)
+if grep -qE '^ +pulseaudio_latency: true' "$bottle/bottle.yml"; then
+    pass "PulseAudio latency is on"
+else
+    warn "PulseAudio latency is off (see README, step 10)"
+fi
+
+# 9. LINE installed
 found="$(find "$bottle"/drive_c/users/*/AppData/Local/LINE/bin/current -maxdepth 1 -name LINE.exe 2>/dev/null)"
 if [ -n "$found" ]; then
     pass "LINE.exe is installed"

@@ -7,9 +7,19 @@ This repo contains:
 | File | Purpose |
 |---|---|
 | `README.md` | The guide: steps, a check after each step, and a table of symptoms and fixes |
+| `install-line.sh` | Quick start: runs the whole setup below in order |
 | `sign-line-dlls.sh` | Signs the DLLs in one bottle so LINE's signature check passes (the key step) |
 | `verify.sh` | Read-only checks of a bottle. Prints PASS / FAIL / WARN / SKIP lines |
 | `AGENTS.md` | Rules for an AI agent following the guide |
+
+## Quick start
+
+```bash
+git clone https://github.com/ArifBryan/line-on-linux-bottles && cd line-on-linux-bottles
+bash install-line.sh
+```
+
+Download LINE's Windows installer into `~/Downloads` first, and install the `soda-11.0-10` runner in Bottles. The script asks before anything risky (apt install, `flatpak update`, signing, folder access), pauses for the three dependencies (install them in the Bottles app) and for the LINE installer, then applies the font and sound fixes and runs `verify.sh`. It is safe to re-run, but it closes LINE while changing settings. Read the **Risks** section first. The steps below explain each part.
 
 ## Summary
 
@@ -169,6 +179,21 @@ Files saved from LINE arrive with a second file called `<name>:Zone.Identifier`,
 find ~/Downloads -type f -name '*:Zone.Identifier' -print -delete
 ```
 
+### 10. High-pitched tone on the first notification
+
+The first notification sound after a quiet period could play as a continuous high-pitched tone, while later ones sounded normal. It happened only with LINE in Bottles, not with native Linux apps. Turning on the bottle's PulseAudio latency setting fixed it:
+
+```bash
+flatpak run --command=bottles-cli com.usebottles.bottles edit -b LINE --params pulseaudio_latency:true
+```
+
+Then restart LINE. Check: `bash verify.sh LINE` shows PASS for PulseAudio latency.
+
+### Known quirks (no fix found)
+
+- When a new message arrives, LINE's window reopens in the background, even if it was closed to the tray. It does not take focus. Seen on two machines. Setting Wine's `UseTakeFocus=N` did not help.
+- A faint shadow can be drawn over a window that is in front of LINE. Turning off window decorations did not help. Wine's Wayland driver (`Graphics=wayland,x11`) broke the tray icon, so don't use it for this.
+
 ## Symptoms and fixes
 
 | Symptom | Cause | Fix |
@@ -186,6 +211,8 @@ find ~/Downloads -type f -name '*:Zone.Identifier' -print -delete
 | LINE crashes when you click the attach button, after linking folders | A bottle folder is linked to a Linux folder that Flatpak does not share | Step 7: share all linked folders, or remove the link and restore the `.bottle-original` folder |
 | Extra `*:Zone.Identifier` files | Windows download tag, written as a separate file | Step 9 |
 | "LINE is ready" notification | GNOME window-attention notice | Step 8 |
+| Continuous high-pitched tone on the first notification | Wine audio buffer too small (likely) | Step 10 |
+| LINE window reopens in the background on a new message | Unknown; LINE under Wine | No fix found |
 
 ## Backups
 
