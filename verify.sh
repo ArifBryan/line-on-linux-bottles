@@ -81,7 +81,21 @@ else
     warn "shadow overlay fix is not installed (see README, step 11)"
 fi
 
-# 10. LINE installed
+# 10. Launcher and graphics
+if [ -f "$bottle/drive_c/line-shadow-fix/line-open.sh" ]; then
+    pass "launcher script is installed"
+else
+    warn "launcher script is not installed (see README, step 12)"
+fi
+if [ -r /proc/driver/nvidia/version ]; then
+    if grep -qE '^ +discrete_gpu: true' "$bottle/bottle.yml"; then
+        pass "bottle uses the discrete GPU"
+    else
+        warn "discrete GPU is off; image preview may stay white (see README, step 13)"
+    fi
+fi
+
+# 11. LINE installed
 found="$(find "$bottle"/drive_c/users/*/AppData/Local/LINE/bin/current -maxdepth 1 -name LINE.exe 2>/dev/null)"
 if [ -n "$found" ]; then
     pass "LINE.exe is installed"

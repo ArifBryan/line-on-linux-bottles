@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Self-sign the DLLs inside one Bottles bottle so LINE's signature check finds one.
-# Usage: bash sign-line-dlls.sh [bottle-name]   (default: Line)
+# Usage: bash sign-line-dlls.sh [bottle-name]   (default: LINE)
 # Run it with the bottle stopped, before installing LINE.
 set -euo pipefail
 
-name="${1:-Line}"
+name="${1:-LINE}"
 bottle="$HOME/.var/app/com.usebottles.bottles/data/bottles/bottles/$name"
 win="$bottle/drive_c/windows"
 

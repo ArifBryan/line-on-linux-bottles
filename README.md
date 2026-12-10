@@ -9,6 +9,8 @@ This repo contains:
 | `README.md` | The guide: steps, a check after each step, and a table of symptoms and fixes |
 | `install-line.sh` | Quick start: runs the whole setup below in order |
 | `line-shadow-fix.c` | Small helper that removes LINE's stuck shadow overlay (step 11) |
+| `line-open.sh` | Launcher: opens or re-opens LINE without starting a second copy, and can quit it (step 12) |
+| `extract-icon.py` | Takes LINE's icon out of its program file for the launcher |
 | `sign-line-dlls.sh` | Signs the DLLs in one bottle so LINE's signature check passes (the key step) |
 | `verify.sh` | Read-only checks of a bottle. Prints PASS / FAIL / WARN / SKIP lines |
 | `AGENTS.md` | Rules for an AI agent following the guide |
@@ -20,7 +22,7 @@ git clone https://github.com/ArifBryan/line-on-linux-bottles && cd line-on-linux
 bash install-line.sh
 ```
 
-Download LINE's Windows installer into `~/Downloads` first, and install the `soda-11.0-10` runner in Bottles. The script asks before anything risky (apt install, `flatpak update`, signing, folder access), pauses for the three dependencies (install them in the Bottles app) and for the LINE installer, then applies the font, sound and shadow-overlay fixes and runs `verify.sh`. It is safe to re-run, but it closes LINE while changing settings. Read the **Risks** section first. The steps below explain each part.
+Download LINE's Windows installer into `~/Downloads` first, and install the `soda-11.0-10` runner in Bottles. The script asks before anything risky (apt install, `flatpak update`, signing, folder access), pauses for the three dependencies (install them in the Bottles app) and for the LINE installer, then applies the font, sound, graphics and shadow-overlay fixes, adds an app-menu launcher and runs `verify.sh`. It is safe to re-run, but it closes LINE while changing settings. Read the **Risks** section first. The steps below explain each part.
 
 ## Summary
 
@@ -192,7 +194,7 @@ Then restart LINE. Check: `bash verify.sh LINE` shows PASS for PulseAudio latenc
 
 ### 11. A faint, clickable overlay on top of other windows
 
-LINE draws its drop shadow as eight thin separate windows. Under Wine on Linux they stay above every other app, so you see a faint outline over the window in front, and clicking it focuses LINE. Changing the runner, turning off window decorations and disabling GNOME extensions did not help.
+LINE draws the drop shadow of each window (main window, pop-out chats) as eight thin separate windows. Under Wine on Linux they stay above every other app, so you see a faint outline over the window in front, and clicking it focuses LINE. Changing the runner, turning off window decorations and disabling GNOME extensions did not help.
 
 `line-shadow-fix.c` is a small Windows program that runs inside the bottle and hides those windows. It is event-driven (almost no CPU) and exits about a minute after LINE quits.
 
@@ -200,7 +202,7 @@ LINE draws its drop shadow as eight thin separate windows. Under Wine on Linux t
 sudo apt install gcc-mingw-w64-x86-64
 B=~/.var/app/com.usebottles.bottles/data/bottles/bottles/LINE
 mkdir -p "$B/drive_c/line-shadow-fix"
-x86_64-w64-mingw32-gcc -O2 -s -municode -mwindows line-shadow-fix.c -o "$B/drive_c/line-shadow-fix/line-shadow-fix.exe"
+x86_64-w64-mingw32-gcc -O2 -s -municode -mwindows line-shadow-fix.c -o "$B/drive_c/line-shadow-fix/line-shadow-fix.exe" -lshell32
 flatpak run --command=bottles-cli com.usebottles.bottles reg add -b LINE \
   -k 'HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\RunServices' \
   -v LineShadowFix -d 'C:\line-shadow-fix\line-shadow-fix.exe' -t REG_SZ
@@ -208,7 +210,48 @@ flatpak run --command=bottles-cli com.usebottles.bottles reg add -b LINE \
 
 Stop the bottle and start LINE again. To remove it, delete that registry value and the `line-shadow-fix` folder.
 
+### 12. Launcher: re-open and quit LINE without the tray
+
+Starting LINE again from Bottles while it is running froze the running copy: Wine's server exited, the window and tray icon stopped responding, and a second tray icon could appear. The tray icon is also not reliable (see Known quirks), so you need another way to bring LINE back or close it.
+
+`line-open.sh` does both. If LINE is running, it asks the step 11 helper to show it; if LINE is closed or frozen, it starts it fresh; `--quit` closes it. It needs the step 11 helper.
+
+```bash
+D=~/.var/app/com.usebottles.bottles/data/bottles/bottles/LINE/drive_c/line-shadow-fix
+cp line-open.sh "$D/"
+EXE=$(find "$D"/../users/*/AppData/Local/LINE/bin -maxdepth 1 -name LineLauncher.exe | head -1)
+ICON=$(python3 extract-icon.py "$EXE" "$D/line-icon")
+cat > ~/.local/share/applications/com.usebottles.bottles.LINE.desktop <<EOF
+[Desktop Entry]
+Type=Application
+Name=LINE
+Exec=/bin/bash $D/line-open.sh
+Icon=$ICON
+StartupWMClass=steam_proton
+Actions=Quit;
+
+[Desktop Action Quit]
+Name=Quit LINE
+Exec=/bin/bash $D/line-open.sh --quit
+EOF
+```
+
+Click the icon to open LINE; right-click it for **Quit LINE**. For the dock to show this icon on LINE's windows, the file name must start with `com.usebottles.bottles.` (GNOME ties a Flatpak app's windows to such files) and `StartupWMClass=steam_proton` must match the window class the `soda` runner uses. If you edit a launcher that Bottles created, GNOME may keep running the old command, so a new file name is used here.
+
+To capture Wine's output for debugging, create an empty file named `debug` next to the script, then quit and start LINE; the log is `line-debug.log` in the same folder.
+
+### 13. Image preview is white or never appears
+
+On a machine with an NVIDIA card and AMD integrated graphics, the image viewer ran on the integrated GPU and could not draw to the NVIDIA-driven screen. The log repeats `Presenter: Failed to create Vulkan swapchain`. Select the discrete GPU, then quit and restart LINE:
+
+```bash
+flatpak run --command=bottles-cli com.usebottles.bottles edit -b LINE --params discrete_gpu:true
+```
+
 ### Known quirks (no fix found)
+
+- When the desktop's tray restarts (screen lock, reloading GNOME extensions), LINE's tray icon can turn into a small floating window that stays even after the icon returns. Quit and reopen LINE with the launcher. Hiding that window made the tray icon unclickable, and asking LINE to add the icon again did nothing.
+- In one test the microphone sent no sound in calls. The cause was not found.
 
 - When a new message arrives, LINE's window reopens in the background, even if it was closed to the tray. It does not take focus. Seen on two machines. Setting Wine's `UseTakeFocus=N` did not help.
 
@@ -229,6 +272,8 @@ Stop the bottle and start LINE again. To remove it, delete that registry value a
 | LINE crashes when you click the attach button, after linking folders | A bottle folder is linked to a Linux folder that Flatpak does not share | Step 7: share all linked folders, or remove the link and restore the `.bottle-original` folder |
 | Extra `*:Zone.Identifier` files | Windows download tag, written as a separate file | Step 9 |
 | "LINE is ready" notification | GNOME window-attention notice | Step 8 |
+| LINE frozen, tray icon dead or doubled | LINE was started a second time while running | Step 12 |
+| Image preview is white or does not open | Viewer runs on the integrated GPU | Step 13 |
 | Faint clickable overlay on top of other windows | LINE's shadow windows stay on top under Wine | Step 11 |
 | Continuous high-pitched tone on the first notification | Wine audio buffer too small (likely) | Step 10 |
 | LINE window reopens in the background on a new message | Unknown; LINE under Wine | No fix found |

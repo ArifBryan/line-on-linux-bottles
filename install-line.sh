@@ -129,7 +129,7 @@ else
 fi
 
 # ---------------------------------------------------------------- 7. fonts + sound
-say "7/10 Fonts and notification sound"
+say "7/10 Fonts, notification sound and graphics"
 stop_bottle
 for f in "Segoe UI" "Segoe UI Semibold" "Verdana"; do
     bcli reg add -b "$name" -k 'HKEY_CURRENT_USER\Software\Wine\Fonts\Replacements' -v "$f" -d Arial -t REG_SZ >/dev/null 2>&1 ||
@@ -141,6 +141,16 @@ if bcli edit -b "$name" --params pulseaudio_latency:true >/dev/null 2>&1; then
     echo "PulseAudio latency: on"
 else
     echo "Could not turn on PulseAudio latency; enable it in the bottle's settings."
+fi
+
+# On machines with an NVIDIA card plus integrated graphics, Bottles may pick the integrated
+# GPU; LINE's image preview then stays white.
+if [ -r /proc/driver/nvidia/version ]; then
+    if bcli edit -b "$name" --params discrete_gpu:true >/dev/null 2>&1; then
+        echo "Discrete (NVIDIA) GPU: on"
+    else
+        echo "Could not select the NVIDIA GPU; turn on 'Discrete graphics' in the bottle's settings."
+    fi
 fi
 
 # ---------------------------------------------------------------- 8. folders
@@ -168,10 +178,11 @@ if ask "Share and link those six folders?"; then
 fi
 
 # ---------------------------------------------------------------- 9. overlay fix
-say "9/10 Shadow overlay fix (optional)"
+say "9/10 Overlay fix and app-menu launcher (optional, recommended)"
 echo "LINE's window shadow stays on top of other apps and catches clicks. This builds a tiny"
-echo "helper from line-shadow-fix.c that runs inside the bottle and hides it."
-if ask "Install the overlay fix?"; then
+echo "helper from line-shadow-fix.c that runs inside the bottle and hides it. It also adds a LINE"
+echo "app-menu icon that re-opens the running LINE (never a second copy) and has a Quit action."
+if ask "Install the overlay fix and launcher?"; then
     cc=x86_64-w64-mingw32-gcc
     if ! command -v "$cc" >/dev/null && ask "The compiler is missing. Install gcc-mingw-w64-x86-64 with sudo apt?"; then
         sudo apt install -y gcc-mingw-w64-x86-64
@@ -179,11 +190,40 @@ if ask "Install the overlay fix?"; then
     if command -v "$cc" >/dev/null; then
         mkdir -p "$bottle/drive_c/line-shadow-fix"
         stop_bottle
-        "$cc" -O2 -s -municode -mwindows "$here/line-shadow-fix.c" -o "$bottle/drive_c/line-shadow-fix/line-shadow-fix.exe"
+        "$cc" -O2 -s -municode -mwindows "$here/line-shadow-fix.c" -o "$bottle/drive_c/line-shadow-fix/line-shadow-fix.exe" -lshell32
         # RunServices, not Run: Wine skips the Run key on a normal bottle launch.
         if bcli reg add -b "$name" -k 'HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\RunServices' \
                 -v LineShadowFix -d 'C:\line-shadow-fix\line-shadow-fix.exe' -t REG_SZ >/dev/null 2>&1; then
             echo "Installed. It starts with the bottle."
+            fix="$bottle/drive_c/line-shadow-fix"
+            cp "$here/line-open.sh" "$fix/line-open.sh"
+            # LINE's own icon, taken from the installed program
+            icon="com.usebottles.bottles"
+            exe="$(line_exe LineLauncher.exe)"
+            if [ -n "$exe" ] && command -v python3 >/dev/null; then
+                icon="$(python3 -I "$here/extract-icon.py" "$exe" "$fix/line-icon" 2>/dev/null || echo com.usebottles.bottles)"
+            fi
+            apps="$HOME/.local/share/applications"
+            # The file name must start with the Flatpak app ID, or the dock shows the Bottles icon.
+            slug="com.usebottles.bottles.LINE"; [ "$name" = "LINE" ] || slug="$slug-${name// /-}"
+            mkdir -p "$apps"
+            cat > "$apps/$slug.desktop" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=LINE
+Comment=Open LINE
+Exec=/bin/bash "$fix/line-open.sh"
+Icon=$icon
+Terminal=false
+Categories=Network;
+StartupWMClass=steam_proton
+Actions=Quit;
+
+[Desktop Action Quit]
+Name=Quit LINE
+Exec=/bin/bash "$fix/line-open.sh" --quit
+DESKTOP
+            echo "App-menu icon added. Use it instead of any LINE shortcut Bottles created."
         else
             echo "Could not register the helper; see README, step 11."
         fi
@@ -196,14 +236,23 @@ fi
 say "10/10 Checking the result"
 bash "$here/verify.sh" "$name" || echo "Some checks failed; see the symptom table in README.md."
 
+opener="$bottle/drive_c/line-shadow-fix/line-open.sh"
 launcher="$(line_exe LineLauncher.exe)"
-if [ -n "$launcher" ] && ask "Start LINE now?"; then
-    nohup flatpak run --command=bottles-cli "$app" run -b "$name" -e "$launcher" >/dev/null 2>&1 &
+if [ -f "$opener" ]; then
+    start_cmd="bash \"$opener\""
+    if ask "Start LINE now?"; then bash "$opener" || echo "Could not start LINE."; fi
+else
+    start_cmd="flatpak run --command=bottles-cli $app run -b $name -e \"$launcher\""
+    if [ -n "$launcher" ] && ask "Start LINE now?"; then
+        stop_bottle   # a second copy would freeze one that is already running
+        nohup flatpak run --command=bottles-cli "$app" run -b "$name" -e "$launcher" >/dev/null 2>&1 &
+    fi
 fi
 
 cat <<EOF
 
-Finished. To start LINE later:
-  flatpak run --command=bottles-cli $app run -b $name -e "$launcher"
+Finished. To start LINE later, use the LINE icon in your app menu, or:
+  $start_cmd
+Do not start LINE a second time from Bottles while it is running: that freezes it.
 If LINE says "Security verification failed" later, re-run this script (it signs again).
 EOF
