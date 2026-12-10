@@ -196,7 +196,9 @@ Then restart LINE. Check: `bash verify.sh LINE` shows PASS for PulseAudio latenc
 
 LINE draws the drop shadow of each window (main window, pop-out chats) as eight thin separate windows. Under Wine on Linux they stay above every other app, so you see a faint outline over the window in front, and clicking it focuses LINE. Changing the runner, turning off window decorations and disabling GNOME extensions did not help.
 
-`line-shadow-fix.c` is a small Windows program that runs inside the bottle and hides those windows. It is event-driven (almost no CPU) and exits about a minute after LINE quits.
+`line-shadow-fix.c` is a small Windows program that runs inside the bottle and hides those windows **while LINE is not the active window**. They are also LINE's resize edges, so they are put back when you switch to LINE. It uses almost no CPU and exits about a minute after LINE quits.
+
+If you installed an earlier version and **cannot resize LINE**, update it: `git pull`, then run `bash install-line.sh` again (it closes LINE while it works). Without any update you can resize with **Super + middle-button drag**, or **Alt+F8**.
 
 ```bash
 sudo apt install gcc-mingw-w64-x86-64
@@ -274,6 +276,7 @@ flatpak run --command=bottles-cli com.usebottles.bottles edit -b LINE --params d
 | "LINE is ready" notification | GNOME window-attention notice | Step 8 |
 | LINE frozen, tray icon dead or doubled | LINE was started a second time while running | Step 12 |
 | Image preview is white or does not open | Viewer runs on the integrated GPU | Step 13 |
+| LINE's window cannot be resized by dragging its edges | An older overlay helper always hid the shadow windows, which are also the resize edges | Update, step 11 |
 | Faint clickable overlay on top of other windows | LINE's shadow windows stay on top under Wine | Step 11 |
 | Continuous high-pitched tone on the first notification | Wine audio buffer too small (likely) | Step 10 |
 | LINE window reopens in the background on a new message | Unknown; LINE under Wine | No fix found |
